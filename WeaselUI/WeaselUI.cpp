@@ -8,8 +8,14 @@ class weasel::UIImpl {
  public:
   WeaselPanel panel;
 
-  UIImpl(weasel::UI& ui) : panel(ui), shown(false) {}
-  ~UIImpl() {}
+  UIImpl(weasel::UI& ui)
+      : panel(ui), shown(false), has_position(false), pending_show(false) {}
+  ~UIImpl() {
+    if (defer_self == this)
+      defer_self = nullptr;
+    if (panel.IsWindow())
+      KillTimer(panel.m_hWnd, SHOW_DEFER_TIMER);
+  }
   void Refresh() {
     if (!panel.IsWindow())
       return;
@@ -29,27 +35,55 @@ class weasel::UIImpl {
                                _In_ UINT uMsg,
                                _In_ UINT_PTR idEvent,
                                _In_ DWORD dwTime);
+  static VOID CALLBACK OnShowDeferred(_In_ HWND hwnd,
+                                      _In_ UINT uMsg,
+                                      _In_ UINT_PTR idEvent,
+                                      _In_ DWORD dwTime);
   static const int AUTOHIDE_TIMER = 20121220;
+  static const int SHOW_DEFER_TIMER = 20250101;
   static UINT_PTR timer;
+  static UIImpl* defer_self;
   bool shown;
+  bool has_position;
+  bool pending_show;
 };
 
 UINT_PTR UIImpl::timer = 0;
+UIImpl* UIImpl::defer_self = nullptr;
 
 void UIImpl::Show() {
   if (!panel.IsWindow())
     return;
-  panel.ShowWindow(SW_SHOWNA);
-  shown = true;
   if (timer) {
     KillTimer(panel.m_hWnd, AUTOHIDE_TIMER);
     timer = 0;
   }
+  if (!has_position) {
+    if (!pending_show) {
+      pending_show = true;
+      defer_self = this;
+      SetTimer(panel.m_hWnd, SHOW_DEFER_TIMER, 80, &UIImpl::OnShowDeferred);
+    }
+    return;
+  }
+  if (pending_show) {
+    pending_show = false;
+    KillTimer(panel.m_hWnd, SHOW_DEFER_TIMER);
+    if (defer_self == this)
+      defer_self = nullptr;
+  }
+  panel.ShowWindow(SW_SHOWNA);
+  shown = true;
 }
 
 void UIImpl::Hide() {
   if (!panel.IsWindow())
     return;
+  pending_show = false;
+  has_position = false;
+  KillTimer(panel.m_hWnd, SHOW_DEFER_TIMER);
+  if (defer_self == this)
+    defer_self = nullptr;
   panel.ShowWindow(SW_HIDE);
   shown = false;
   if (timer) {
@@ -62,6 +96,10 @@ void UIImpl::ShowWithTimeout(size_t millisec) {
   if (!panel.IsWindow())
     return;
   DLOG(INFO) << "ShowWithTimeout: " << millisec;
+  pending_show = false;
+  KillTimer(panel.m_hWnd, SHOW_DEFER_TIMER);
+  if (defer_self == this)
+    defer_self = nullptr;
   panel.ShowWindow(SW_SHOWNA);
   shown = true;
   SetTimer(panel.m_hWnd, AUTOHIDE_TIMER, static_cast<UINT>(millisec),
@@ -79,6 +117,21 @@ VOID CALLBACK UIImpl::OnTimer(_In_ HWND hwnd,
   if (self) {
     self->Hide();
     self->shown = false;
+  }
+}
+
+VOID CALLBACK UIImpl::OnShowDeferred(_In_ HWND hwnd,
+                                     _In_ UINT uMsg,
+                                     _In_ UINT_PTR idEvent,
+                                     _In_ DWORD dwTime) {
+  KillTimer(hwnd, idEvent);
+  UIImpl* self = defer_self;
+  defer_self = nullptr;
+  if (self && self->pending_show && self->panel.IsWindow() &&
+      self->panel.m_hWnd == hwnd) {
+    self->pending_show = false;
+    self->panel.ShowWindow(SW_SHOWNA);
+    self->shown = true;
   }
 }
 
@@ -158,6 +211,15 @@ void UI::Refresh() {
 void UI::UpdateInputPosition(RECT const& rc) {
   if (pimpl_ && pimpl_->panel.IsWindow()) {
     pimpl_->panel.MoveTo(rc);
+    pimpl_->has_position = true;
+    if (pimpl_->pending_show) {
+      pimpl_->pending_show = false;
+      KillTimer(pimpl_->panel.m_hWnd, UIImpl::SHOW_DEFER_TIMER);
+      if (UIImpl::defer_self == pimpl_)
+        UIImpl::defer_self = nullptr;
+      pimpl_->panel.ShowWindow(SW_SHOWNA);
+      pimpl_->shown = true;
+    }
   }
 }
 

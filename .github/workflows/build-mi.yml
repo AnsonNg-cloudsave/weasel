@@ -1,0 +1,74 @@
+name: Build Custom Weasel 0.17.4
+
+on:
+  push:
+    branches:
+      - 'mi-0.17.4'
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-2022
+    env:
+      boost_version: 1.84.0
+      BOOST_ROOT: ${{ github.workspace }}\deps\boost_1_84_0
+      SDKVER: 10.0.19041.0
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+        with:
+          submodules: true
+          fetch-depth: 0
+
+      - name: Fetch tags
+        run: git fetch --tags
+
+      - name: Configure VS2022 env
+        shell: bash
+        run: cp env.vs2022.bat env.bat
+
+      - name: Setup MSVC and MSBuild
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          sdk: ${{ env.SDKVER }}
+
+      - name: Add MSBuild to PATH
+        uses: microsoft/setup-msbuild@v2
+
+      - name: Cache Boost
+        id: cache-boost
+        uses: actions/cache@v4
+        with:
+          path: |
+            ${{ env.BOOST_ROOT }}
+          key: ${{ runner.os }}-vs2022-boost-${{ env.boost_version }}-x86x64
+
+      - name: Install Boost (x86/x64)
+        if: steps.cache-boost.outputs.cache-hit != 'true'
+        shell: cmd
+        run: call .\install_boost.bat
+
+      - name: Get Rime binaries and headers
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          .\get-rime.ps1 -use dev
+
+      - name: Build data
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          .\build.bat data
+
+      - name: Build Weasel installer
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          .\build.bat installer
+
+      - name: Upload installer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: weasel-mi-installer
+          if-no-files-found: error
+          path: .\output\archives\weasel*.exe
