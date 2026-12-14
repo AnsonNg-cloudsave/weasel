@@ -151,6 +151,7 @@ class WeaselTSF : public ITfTextInputProcessorEx,
                         size_t* const hov,
                         bool* const next,
                         bool* const scroll_next);
+  void HandleScrollCallback(int target_row);
 
  private:
   /* ui callback functions private */

@@ -149,6 +149,7 @@ class WeaselPanel
   PDWR pDWR;
   std::function<void(size_t* const, size_t* const, bool* const, bool* const)>&
       _UICallback;
+  std::function<void(int)>& _ScrollCallback;
   float bar_scale_ = 1.0;
   float dpiScaleLayout = 1.0f;
   int m_hoverIndex = -1;
@@ -158,6 +159,9 @@ class WeaselPanel
   bool m_expanded_rows = false;
   int m_total_rows = 0;
   int m_page_size = 9;
+  int m_scroll_row = 0;
+  int m_wheel_accum = 0;
+  int m_compact_width = 0;
   bool m_has_scrollbar = false;
   bool m_scroll_drag = false;
   bool m_scroll_hover = false;

@@ -204,7 +204,7 @@ void weasel::VerticalLayout::DoLayout(CDCHandle dc, PDWR pDWR) {
   height += real_margin_y;
 
   if (candidates_count) {
-    width = max(width, _style.min_width);
+    width = max(width, max(_style.min_width, _minWidth));
     height = max(height, _style.min_height);
   }
   UpdateStatusIconLayout(&width, &height);

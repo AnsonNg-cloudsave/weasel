@@ -64,6 +64,7 @@ WeaselPanel::WeaselPanel(weasel::UI& ui)
       hide_candidates(false),
       pDWR(ui.pdwr()),
       _UICallback(ui.uiCallback()),
+      _ScrollCallback(ui.scrollCallback()),
       _m_gdiplusToken(0) {
   m_iconDisabled.LoadIconW(IDI_RELOAD, STATUS_ICON_SIZE, STATUS_ICON_SIZE,
                            LR_DEFAULTCOLOR);
@@ -109,19 +110,33 @@ void WeaselPanel::_ParseExpandedMeta() {
                     m_ctx.cinfo.labels[0].str.size() == 1 &&
                     m_ctx.cinfo.labels[0].str[0] == 0x200A;
   m_total_rows = 0;
+  m_scroll_row = 0;
+  if (!m_status.composing || m_ctx.cinfo.candies.empty())
+    m_compact_width = 0;
   if (m_expanded_rows) {
     if (!m_ctx.cinfo.is_last_page && m_ctx.cinfo.candies.size() > 0)
       m_page_size = (int)m_ctx.cinfo.candies.size();
+    if (m_page_size <= 0)
+      m_page_size = 9;
     for (auto& cmt : m_ctx.cinfo.comments) {
       if (cmt.str.size() > 1 && cmt.str[0] == 0x200B) {
-        if (m_total_rows == 0)
-          m_total_rows = _wtoi(cmt.str.c_str() + 1);
+        if (m_total_rows == 0) {
+          const wchar_t* p = cmt.str.c_str() + 1;
+          m_total_rows = _wtoi(p);
+          const wchar_t* colon = wcschr(p, L':');
+          if (colon)
+            m_scroll_row = _wtoi(colon + 1);
+          else
+            m_scroll_row = m_ctx.cinfo.currentPage * max(1, m_page_size);
+        }
         cmt.str.clear();
       }
     }
   }
   m_has_scrollbar = (m_expanded_rows && m_total_rows > m_page_size);
   if (!m_has_scrollbar) {
+    m_wheel_accum = 0;
+    m_scroll_row = 0;
     m_scroll_hover = false;
     m_scrollTrackRect.SetRectEmpty();
     m_scrollThumbRect.SetRectEmpty();
@@ -146,17 +161,13 @@ void WeaselPanel::_DrawScrollbar(CDCHandle& dc) {
     return;
   m_scrollTrackRect.SetRect(right - hitW, top, right, bottom);
   int pageSize = max(1, m_page_size);
-  int totalPages = max(2, (m_total_rows + pageSize - 1) / pageSize);
-  totalPages = max(totalPages,
-                   m_ctx.cinfo.currentPage + (m_ctx.cinfo.is_last_page ? 1 : 2));
-  int curPage = min(totalPages - 1, max(0, m_ctx.cinfo.currentPage));
+  int maxScroll = max(1, m_total_rows - pageSize);
+  int curScroll = min(maxScroll, max(0, m_scroll_row));
   int trackH = m_scrollTrackRect.Height();
-  int thumbH = max(DPI_SCALE(20), trackH / totalPages);
+  int thumbH = max(DPI_SCALE(22), trackH * pageSize / max(pageSize, m_total_rows));
   thumbH = min(trackH, thumbH);
   int maxThumbY = max(0, trackH - thumbH);
-  int thumbY =
-      m_scrollTrackRect.top +
-      (totalPages > 1 ? (maxThumbY * curPage / (totalPages - 1)) : 0);
+  int thumbY = m_scrollTrackRect.top + (maxThumbY * curScroll / maxScroll);
   int bx = right - barW - DPI_SCALE(1);
   m_scrollThumbRect.SetRect(bx, thumbY, bx + barW, thumbY + thumbH);
 
@@ -172,17 +183,14 @@ void WeaselPanel::_DrawScrollbar(CDCHandle& dc) {
 }
 
 void WeaselPanel::_ScrollToY(int py) {
-  if (!m_has_scrollbar || !_UICallback || m_scrollTrackRect.IsRectEmpty())
+  if (!m_has_scrollbar || !_ScrollCallback || m_scrollTrackRect.IsRectEmpty())
     return;
   int pageSize = max(1, m_page_size);
-  int totalPages = max(2, (m_total_rows + pageSize - 1) / pageSize);
-  totalPages = max(totalPages,
-                   m_ctx.cinfo.currentPage + (m_ctx.cinfo.is_last_page ? 1 : 2));
-  int curPage = min(totalPages - 1, max(0, m_ctx.cinfo.currentPage));
+  int maxScroll = max(1, m_total_rows - pageSize);
   int trackH = m_scrollTrackRect.Height();
   if (trackH <= 0)
     return;
-  int thumbH = max(DPI_SCALE(20), trackH / totalPages);
+  int thumbH = max(DPI_SCALE(22), trackH * pageSize / max(pageSize, m_total_rows));
   thumbH = min(trackH, thumbH);
   int usable = max(1, trackH - thumbH);
   double rel = (double)(py - m_scrollTrackRect.top - thumbH / 2) / usable;
@@ -190,14 +198,10 @@ void WeaselPanel::_ScrollToY(int py) {
     rel = 0.0;
   if (rel > 1.0)
     rel = 1.0;
-  int targetPage = (int)(rel * (totalPages - 1) + 0.5);
-  int delta = targetPage - curPage;
-  if (delta == 0)
+  int targetRow = (int)(rel * maxScroll + 0.5);
+  if (targetRow == m_scroll_row)
     return;
-  bool next = (delta > 0);
-  int steps = abs(delta);
-  for (int i = 0; i < steps; ++i)
-    _UICallback(NULL, NULL, &next, NULL);
+  _ScrollCallback(targetRow);
 }
 
 void WeaselPanel::_CreateLayout() {
@@ -217,7 +221,8 @@ void WeaselPanel::_CreateLayout() {
             min(m_style.candidate_spacing, m_style.spacing);
         layout = new VerticalLayout(m_expandedStyle, m_ctx, m_status, pDWR,
                                     m_has_scrollbar ? DPI_SCALE(12) : 0,
-                                    m_has_scrollbar ? m_page_size : 0);
+                                    m_has_scrollbar ? m_page_size : 0,
+                                    m_compact_width);
       } else {
         layout = new VerticalLayout(m_style, m_ctx, m_status, pDWR);
       }
@@ -268,6 +273,9 @@ void WeaselPanel::Refresh() {
     CDCHandle dc = GetDC();
     m_layout->DoLayout(dc, pDWR);
     ReleaseDC(dc);
+    if (!m_expanded_rows && m_candidateCount > 0) {
+      m_compact_width = m_layout->GetContentRect().Width();
+    }
     _ResizeWindow();
     _RepositionWindow();
     if (m_ctx != m_octx) {
@@ -353,12 +361,30 @@ LRESULT WeaselPanel::OnMouseWheel(UINT uMsg,
                                   LPARAM lParam,
                                   BOOL& bHandled) {
   int delta = GET_WHEEL_DELTA_WPARAM(wParam);
-  if (_UICallback && delta != 0) {
-    bool nextpage = delta < 0;
-    if (m_has_scrollbar)
-      _UICallback(NULL, NULL, &nextpage, NULL);
-    else
+  if (delta != 0) {
+    if (m_has_scrollbar && _ScrollCallback) {
+      if ((m_wheel_accum > 0 && delta < 0) ||
+          (m_wheel_accum < 0 && delta > 0))
+        m_wheel_accum = 0;
+      m_wheel_accum += delta;
+      const int kStep = 60;
+      int steps = m_wheel_accum / kStep;
+      if (steps != 0) {
+        m_wheel_accum -= steps * kStep;
+        int pageSize = max(1, m_page_size);
+        int maxScroll = max(0, m_total_rows - pageSize);
+        int targetRow = m_scroll_row - steps;
+        if (targetRow < 0)
+          targetRow = 0;
+        if (targetRow > maxScroll)
+          targetRow = maxScroll;
+        if (targetRow != m_scroll_row)
+          _ScrollCallback(targetRow);
+      }
+    } else if (_UICallback) {
+      bool nextpage = delta < 0;
       _UICallback(NULL, NULL, NULL, &nextpage);
+    }
   }
   bHandled = true;
   return 0;
@@ -1271,6 +1297,9 @@ LRESULT WeaselPanel::OnDestroy(UINT uMsg,
   m_hoverIndex = -1;
   m_scroll_drag = false;
   m_scroll_hover = false;
+  m_wheel_accum = 0;
+  m_compact_width = 0;
+  m_scroll_row = 0;
   m_sticky = false;
   delete m_layout;
   m_layout = NULL;

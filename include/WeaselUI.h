@@ -77,6 +77,10 @@ class UI {
           func) {
     _UICallback = func;
   }
+  std::function<void(int)>& scrollCallback() { return _ScrollCallback; }
+  void SetScrollCallBack(std::function<void(int)> const& func) {
+    _ScrollCallback = func;
+  }
 
  private:
   UIImpl* pimpl_;
@@ -89,6 +93,7 @@ class UI {
   UIStyle ostyle_;
   std::function<void(size_t* const, size_t* const, bool* const, bool* const)>
       _UICallback;
+  std::function<void(int)> _ScrollCallback;
 };
 
 class DirectWriteResources {

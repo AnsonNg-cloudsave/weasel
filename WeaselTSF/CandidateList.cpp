@@ -2,6 +2,7 @@
 
 #include "WeaselTSF.h"
 #include "CandidateList.h"
+#include "ResponseParser.h"
 #include <KeyEvent.h>
 #include <math.h>
 
@@ -303,6 +304,10 @@ void CCandidateList::StartUI() {
                               bool* const next, bool* const scroll_next) {
       _tsf->HandleUICallback(sel, hov, next, scroll_next);
     });
+  if (!_ui->scrollCallback())
+    _ui->SetScrollCallBack([this](int target_row) {
+      _tsf->HandleScrollCallback(target_row);
+    });
   pUIElementMgr->BeginUIElement(this, &_pbShow, &uiid);
   // pUIElementMgr->UpdateUIElement(uiid);
   if (_pbShow) {
@@ -439,4 +444,26 @@ void WeaselTSF::HandleUICallback(size_t* const sel,
     _HandleMouseHoverEvent(*hov);
   else if (next || scroll_next)
     _HandleMousePageEvent(next, scroll_next);
+}
+
+void WeaselTSF::HandleScrollCallback(int target_row) {
+  if (target_row < 0)
+    target_row = 0;
+  if (target_row > 255)
+    target_row = 255;
+  KeyEvent ke{static_cast<UINT>(0xF100 + target_row), 0};
+  if (!m_client.ProcessKeyEvent(ke))
+    return;
+  std::wstring commit;
+  Context context;
+  Config config;
+  weasel::ResponseParser parser(&commit, &context, &_status, &config,
+                                &_cand->style());
+  if (m_client.GetResponseData(std::ref(parser))) {
+    if (commit.empty()) {
+      _UpdateUI(context, _status);
+    } else {
+      _UpdateComposition(_pEditSessionContext);
+    }
+  }
 }
