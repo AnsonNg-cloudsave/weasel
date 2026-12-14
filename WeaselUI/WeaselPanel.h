@@ -162,6 +162,7 @@ class WeaselPanel
   int m_scroll_row = 0;
   int m_wheel_accum = 0;
   int m_compact_width = 0;
+  bool m_free_width = false;
   bool m_has_scrollbar = false;
   bool m_scroll_drag = false;
   bool m_scroll_hover = false;

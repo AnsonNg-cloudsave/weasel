@@ -111,6 +111,7 @@ void WeaselPanel::_ParseExpandedMeta() {
                     m_ctx.cinfo.labels[0].str[0] == 0x200A;
   m_total_rows = 0;
   m_scroll_row = 0;
+  m_free_width = false;
   if (!m_status.composing || m_ctx.cinfo.candies.empty())
     m_compact_width = 0;
   if (m_expanded_rows) {
@@ -120,14 +121,17 @@ void WeaselPanel::_ParseExpandedMeta() {
       m_page_size = 9;
     for (auto& cmt : m_ctx.cinfo.comments) {
       if (cmt.str.size() > 1 && cmt.str[0] == 0x200B) {
-        if (m_total_rows == 0) {
+        if (m_total_rows == 0 && !m_free_width) {
           const wchar_t* p = cmt.str.c_str() + 1;
           m_total_rows = _wtoi(p);
           const wchar_t* colon = wcschr(p, L':');
-          if (colon)
+          if (colon) {
             m_scroll_row = _wtoi(colon + 1);
-          else
+            if (wcschr(colon + 1, L'f') != NULL)
+              m_free_width = true;
+          } else {
             m_scroll_row = m_ctx.cinfo.currentPage * max(1, m_page_size);
+          }
         }
         cmt.str.clear();
       }
@@ -222,7 +226,7 @@ void WeaselPanel::_CreateLayout() {
         layout = new VerticalLayout(m_expandedStyle, m_ctx, m_status, pDWR,
                                     m_has_scrollbar ? DPI_SCALE(12) : 0,
                                     m_has_scrollbar ? m_page_size : 0,
-                                    m_compact_width);
+                                    m_free_width ? 0 : m_compact_width);
       } else {
         layout = new VerticalLayout(m_style, m_ctx, m_status, pDWR);
       }
@@ -1299,6 +1303,7 @@ LRESULT WeaselPanel::OnDestroy(UINT uMsg,
   m_scroll_hover = false;
   m_wheel_accum = 0;
   m_compact_width = 0;
+  m_free_width = false;
   m_scroll_row = 0;
   m_sticky = false;
   delete m_layout;
