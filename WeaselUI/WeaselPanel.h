@@ -35,6 +35,7 @@ class WeaselPanel
   MESSAGE_HANDLER(WM_MOUSEWHEEL, OnMouseWheel)
   MESSAGE_HANDLER(WM_MOUSEMOVE, OnMouseMove)
   MESSAGE_HANDLER(WM_MOUSELEAVE, OnMouseLeave)
+  MESSAGE_HANDLER(WM_CAPTURECHANGED, OnCaptureChanged)
   CHAIN_MSG_MAP(CDoubleBufferImpl<WeaselPanel>)
   END_MSG_MAP()
 
@@ -56,6 +57,10 @@ class WeaselPanel
   LRESULT OnMouseWheel(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL& bHandled);
   LRESULT OnMouseMove(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL& bHandled);
   LRESULT OnMouseLeave(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL& bHandled);
+  LRESULT OnCaptureChanged(UINT uMsg,
+                           WPARAM wParam,
+                           LPARAM lParam,
+                           BOOL& bHandled);
 
   WeaselPanel(weasel::UI& ui);
   ~WeaselPanel();
@@ -102,6 +107,9 @@ class WeaselPanel
                 IDWriteTextFormat1* const pTextFormat = NULL);
 
   void _LayerUpdate(const CRect& rc, CDCHandle dc);
+  void _ParseExpandedMeta();
+  void _DrawScrollbar(CDCHandle& dc);
+  void _ScrollToY(int py);
 
   weasel::Layout* m_layout;
   weasel::Context& m_ctx;
@@ -146,4 +154,13 @@ class WeaselPanel
   int m_hoverIndex = -1;
   HMONITOR m_hMonitor = NULL;
   bool m_redraw_by_monitor_change = false;
+  UIStyle m_expandedStyle;
+  bool m_expanded_rows = false;
+  int m_total_rows = 0;
+  int m_page_size = 9;
+  bool m_has_scrollbar = false;
+  bool m_scroll_drag = false;
+  bool m_scroll_hover = false;
+  CRect m_scrollTrackRect;
+  CRect m_scrollThumbRect;
 };

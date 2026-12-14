@@ -104,6 +104,102 @@ void WeaselPanel::_ResizeWindow() {
   ReleaseDC(dc);
 }
 
+void WeaselPanel::_ParseExpandedMeta() {
+  m_expanded_rows = !m_ctx.cinfo.labels.empty() &&
+                    m_ctx.cinfo.labels[0].str.size() == 1 &&
+                    m_ctx.cinfo.labels[0].str[0] == 0x200A;
+  m_total_rows = 0;
+  if (m_expanded_rows) {
+    if (!m_ctx.cinfo.is_last_page && m_ctx.cinfo.candies.size() > 0)
+      m_page_size = (int)m_ctx.cinfo.candies.size();
+    for (auto& cmt : m_ctx.cinfo.comments) {
+      if (cmt.str.size() > 1 && cmt.str[0] == 0x200B) {
+        if (m_total_rows == 0)
+          m_total_rows = _wtoi(cmt.str.c_str() + 1);
+        cmt.str.clear();
+      }
+    }
+  }
+  m_has_scrollbar = (m_expanded_rows && m_total_rows > m_page_size);
+  if (!m_has_scrollbar) {
+    m_scroll_hover = false;
+    m_scrollTrackRect.SetRectEmpty();
+    m_scrollThumbRect.SetRectEmpty();
+    if (m_scroll_drag) {
+      m_scroll_drag = false;
+      if (GetCapture() == m_hWnd)
+        ReleaseCapture();
+    }
+  }
+}
+
+void WeaselPanel::_DrawScrollbar(CDCHandle& dc) {
+  if (!m_has_scrollbar || !m_layout)
+    return;
+  CRect backrc = m_layout->GetContentRect();
+  int hitW = max(8, DPI_SCALE(12));
+  int barW = max(3, DPI_SCALE(4));
+  int right = backrc.right - DPI_SCALE(4);
+  int top = backrc.top + m_layout->real_margin_y;
+  int bottom = backrc.bottom - m_layout->real_margin_y;
+  if (bottom - top < DPI_SCALE(24))
+    return;
+  m_scrollTrackRect.SetRect(right - hitW, top, right, bottom);
+  int pageSize = max(1, m_page_size);
+  int totalPages = max(2, (m_total_rows + pageSize - 1) / pageSize);
+  totalPages = max(totalPages,
+                   m_ctx.cinfo.currentPage + (m_ctx.cinfo.is_last_page ? 1 : 2));
+  int curPage = min(totalPages - 1, max(0, m_ctx.cinfo.currentPage));
+  int trackH = m_scrollTrackRect.Height();
+  int thumbH = max(DPI_SCALE(20), trackH / totalPages);
+  thumbH = min(trackH, thumbH);
+  int maxThumbY = max(0, trackH - thumbH);
+  int thumbY =
+      m_scrollTrackRect.top +
+      (totalPages > 1 ? (maxThumbY * curPage / (totalPages - 1)) : 0);
+  int bx = right - barW - DPI_SCALE(1);
+  m_scrollThumbRect.SetRect(bx, thumbY, bx + barW, thumbY + thumbH);
+
+  Gdiplus::Graphics g(dc);
+  g.SetSmoothingMode(Gdiplus::SmoothingMode::SmoothingModeHighQuality);
+  COLORREF cr = (m_scroll_drag || m_scroll_hover)
+                    ? m_style.hilited_candidate_back_color
+                    : m_style.border_color;
+  Gdiplus::Color col = GDPCOLOR_FROM_COLORREF(cr);
+  Gdiplus::SolidBrush br(col);
+  GraphicsRoundRectPath path(m_scrollThumbRect, max(1, barW / 2));
+  g.FillPath(&br, &path);
+}
+
+void WeaselPanel::_ScrollToY(int py) {
+  if (!m_has_scrollbar || !_UICallback || m_scrollTrackRect.IsRectEmpty())
+    return;
+  int pageSize = max(1, m_page_size);
+  int totalPages = max(2, (m_total_rows + pageSize - 1) / pageSize);
+  totalPages = max(totalPages,
+                   m_ctx.cinfo.currentPage + (m_ctx.cinfo.is_last_page ? 1 : 2));
+  int curPage = min(totalPages - 1, max(0, m_ctx.cinfo.currentPage));
+  int trackH = m_scrollTrackRect.Height();
+  if (trackH <= 0)
+    return;
+  int thumbH = max(DPI_SCALE(20), trackH / totalPages);
+  thumbH = min(trackH, thumbH);
+  int usable = max(1, trackH - thumbH);
+  double rel = (double)(py - m_scrollTrackRect.top - thumbH / 2) / usable;
+  if (rel < 0.0)
+    rel = 0.0;
+  if (rel > 1.0)
+    rel = 1.0;
+  int targetPage = (int)(rel * (totalPages - 1) + 0.5);
+  int delta = targetPage - curPage;
+  if (delta == 0)
+    return;
+  bool next = (delta > 0);
+  int steps = abs(delta);
+  for (int i = 0; i < steps; ++i)
+    _UICallback(NULL, NULL, &next, NULL);
+}
+
 void WeaselPanel::_CreateLayout() {
   if (m_layout != NULL)
     delete m_layout;
@@ -113,8 +209,18 @@ void WeaselPanel::_CreateLayout() {
     layout = new VHorizontalLayout(m_style, m_ctx, m_status, pDWR);
   } else {
     if (m_style.layout_type == UIStyle::LAYOUT_VERTICAL ||
-        m_style.layout_type == UIStyle::LAYOUT_VERTICAL_FULLSCREEN) {
-      layout = new VerticalLayout(m_style, m_ctx, m_status, pDWR);
+        m_style.layout_type == UIStyle::LAYOUT_VERTICAL_FULLSCREEN ||
+        m_expanded_rows) {
+      if (m_expanded_rows) {
+        m_expandedStyle = m_style;
+        m_expandedStyle.candidate_spacing =
+            min(m_style.candidate_spacing, m_style.spacing);
+        layout = new VerticalLayout(m_expandedStyle, m_ctx, m_status, pDWR,
+                                    m_has_scrollbar ? DPI_SCALE(12) : 0,
+                                    m_has_scrollbar ? m_page_size : 0);
+      } else {
+        layout = new VerticalLayout(m_style, m_ctx, m_status, pDWR);
+      }
     } else if (m_style.layout_type == UIStyle::LAYOUT_HORIZONTAL ||
                m_style.layout_type == UIStyle::LAYOUT_HORIZONTAL_FULLSCREEN) {
       layout = new HorizontalLayout(m_style, m_ctx, m_status, pDWR);
@@ -130,6 +236,7 @@ void WeaselPanel::_CreateLayout() {
 
 // 更新界面
 void WeaselPanel::Refresh() {
+  _ParseExpandedMeta();
   bool should_show_icon =
       (m_status.ascii_mode || !m_status.composing || !m_ctx.aux.empty());
   m_candidateCount = (BYTE)m_ctx.cinfo.candies.size();
@@ -248,7 +355,10 @@ LRESULT WeaselPanel::OnMouseWheel(UINT uMsg,
   int delta = GET_WHEEL_DELTA_WPARAM(wParam);
   if (_UICallback && delta != 0) {
     bool nextpage = delta < 0;
-    _UICallback(NULL, NULL, NULL, &nextpage);
+    if (m_has_scrollbar)
+      _UICallback(NULL, NULL, &nextpage, NULL);
+    else
+      _UICallback(NULL, NULL, NULL, &nextpage);
   }
   bHandled = true;
   return 0;
@@ -258,6 +368,14 @@ LRESULT WeaselPanel::OnLeftClickedUp(UINT uMsg,
                                      WPARAM wParam,
                                      LPARAM lParam,
                                      BOOL& bHandled) {
+  if (m_scroll_drag) {
+    m_scroll_drag = false;
+    if (GetCapture() == m_hWnd)
+      ReleaseCapture();
+    RedrawWindow();
+    bHandled = true;
+    return 0;
+  }
   if (hide_candidates) {
     bHandled = true;
     return 0;
@@ -303,6 +421,14 @@ LRESULT WeaselPanel::OnLeftClickedDown(UINT uMsg,
   CPoint point;
   point.x = GET_X_LPARAM(lParam);
   point.y = GET_Y_LPARAM(lParam);
+
+  if (m_has_scrollbar && m_scrollTrackRect.PtInRect(point)) {
+    m_scroll_drag = true;
+    SetCapture();
+    _ScrollToY(point.y);
+    bHandled = true;
+    return 0;
+  }
 
   // capture
   if (m_style.click_to_capture) {
@@ -423,6 +549,30 @@ LRESULT WeaselPanel::OnMouseMove(UINT uMsg,
                                  WPARAM wParam,
                                  LPARAM lParam,
                                  BOOL& bHandled) {
+  CPoint point;
+  point.x = GET_X_LPARAM(lParam);
+  point.y = GET_Y_LPARAM(lParam);
+  if (m_has_scrollbar) {
+    if (m_mouse_entry == false) {
+      TRACKMOUSEEVENT tme;
+      tme.cbSize = sizeof(TRACKMOUSEEVENT);
+      tme.dwFlags = TME_LEAVE;
+      tme.dwHoverTime = 20;  // unit: ms
+      tme.hwndTrack = m_hWnd;
+      TrackMouseEvent(&tme);
+      m_mouse_entry = true;
+    }
+    if (m_scroll_drag) {
+      _ScrollToY(point.y);
+      bHandled = true;
+      return 0;
+    }
+    bool over = m_scrollTrackRect.PtInRect(point) != FALSE;
+    if (over != m_scroll_hover) {
+      m_scroll_hover = over;
+      RedrawWindow();
+    }
+  }
   if (m_style.hover_type == UIStyle::NONE)
     return 0;
   if (m_mouse_entry == false) {
@@ -435,9 +585,6 @@ LRESULT WeaselPanel::OnMouseMove(UINT uMsg,
   }
   bHandled = true;
   m_mouse_entry = true;
-  CPoint point;
-  point.x = GET_X_LPARAM(lParam);
-  point.y = GET_Y_LPARAM(lParam);
 
   for (size_t i = 0; i < m_candidateCount && i < MAX_CANDIDATES_COUNT; ++i) {
     CRect rect = m_layout->GetCandidateRect((int)i);
@@ -469,8 +616,25 @@ LRESULT WeaselPanel::OnMouseLeave(UINT uMsg,
                                   LPARAM lParam,
                                   BOOL& bHandled) {
   m_hoverIndex = -1;
-  InvalidateRect(&rcw, true);
+  if (m_scroll_hover) {
+    m_scroll_hover = false;
+    RedrawWindow();
+  } else {
+    InvalidateRect(&rcw, true);
+  }
   m_mouse_entry = false;
+  return 0;
+}
+
+LRESULT WeaselPanel::OnCaptureChanged(UINT uMsg,
+                                      WPARAM wParam,
+                                      LPARAM lParam,
+                                      BOOL& bHandled) {
+  if (m_scroll_drag) {
+    m_scroll_drag = false;
+    RedrawWindow();
+  }
+  bHandled = TRUE;
   return 0;
 }
 
@@ -1058,6 +1222,8 @@ void WeaselPanel::DoPaint(CDCHandle dc) {
     /* Nothing drawn, hide candidate window */
     if (!drawn)
       ShowWindow(SW_HIDE);
+    else if (m_has_scrollbar)
+      _DrawScrollbar(memDC);
   }
   _LayerUpdate(rcw, memDC);
 
@@ -1103,6 +1269,8 @@ LRESULT WeaselPanel::OnDestroy(UINT uMsg,
                                LPARAM lParam,
                                BOOL& bHandled) {
   m_hoverIndex = -1;
+  m_scroll_drag = false;
+  m_scroll_hover = false;
   m_sticky = false;
   delete m_layout;
   m_layout = NULL;

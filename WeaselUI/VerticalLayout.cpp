@@ -79,6 +79,7 @@ void weasel::VerticalLayout::DoLayout(CDCHandle dc, PDWR pDWR) {
   /*  preedit and auxiliary rectangle calc end */
 
   /* Candidates */
+  int cand_top_y = height;
   int comment_shift_width = 0; /* distance to the left of the candidate text */
   int max_candidate_width = 0; /* label + text */
   int max_comment_width = 0;   /* comment, or none */
@@ -165,7 +166,7 @@ void weasel::VerticalLayout::DoLayout(CDCHandle dc, PDWR pDWR) {
    * comment */
   int max_content_width =
       max(max_candidate_width, comment_shift_width + max_comment_width);
-  width = max(width, max_content_width + 2 * real_margin_x);
+  width = max(width, max_content_width + 2 * real_margin_x + _extraRight);
 
   /* Align comments */
   for (auto i = 0; i < candidates_count && i < MAX_CANDIDATES_COUNT; ++i) {
@@ -185,12 +186,20 @@ void weasel::VerticalLayout::DoLayout(CDCHandle dc, PDWR pDWR) {
     }
 
     _candidateRects[i].SetRect(real_margin_x + offsetX, hlTop,
-                               width - real_margin_x + offsetX, hlBot);
+                               width - real_margin_x - _extraRight + offsetX,
+                               hlBot);
   }
 
   /* Trim the last spacing if no candidates */
   if (candidates_count == 0)
     height -= _style.spacing;
+
+  if (_minRows > candidates_count && candidates_count > 0) {
+    int span = height - cand_top_y;
+    int step = (span + _style.candidate_spacing) / candidates_count;
+    if (step > 0)
+      height += (_minRows - candidates_count) * step;
+  }
 
   height += real_margin_y;
 
@@ -201,9 +210,9 @@ void weasel::VerticalLayout::DoLayout(CDCHandle dc, PDWR pDWR) {
   UpdateStatusIconLayout(&width, &height);
   // candidate rectangle always align to right side, margin_x to the right edge
   for (auto i = 0; i < candidates_count && i < MAX_CANDIDATES_COUNT; ++i) {
-    int right =
-        max(_candidateRects[i].right,
-            _candidateRects[i].left - real_margin_x + width - real_margin_x);
+    int right = max(_candidateRects[i].right,
+                    _candidateRects[i].left - real_margin_x + width -
+                        real_margin_x - _extraRight);
     _candidateCommentRects[i].OffsetRect(right - _candidateRects[i].right, 0);
     _candidateRects[i].right = right;
   }
