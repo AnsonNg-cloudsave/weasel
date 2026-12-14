@@ -112,6 +112,7 @@ void WeaselPanel::_ParseExpandedMeta() {
   m_total_rows = 0;
   m_scroll_row = 0;
   m_free_width = false;
+  m_widest_text.clear();
   if (!m_status.composing || m_ctx.cinfo.candies.empty())
     m_compact_width = 0;
   if (m_expanded_rows) {
@@ -121,17 +122,21 @@ void WeaselPanel::_ParseExpandedMeta() {
       m_page_size = 9;
     for (auto& cmt : m_ctx.cinfo.comments) {
       if (cmt.str.size() > 1 && cmt.str[0] == 0x200B) {
-        if (m_total_rows == 0 && !m_free_width) {
+        if (m_total_rows == 0 && !m_free_width && m_widest_text.empty()) {
           const wchar_t* p = cmt.str.c_str() + 1;
-          m_total_rows = _wtoi(p);
-          const wchar_t* colon = wcschr(p, L':');
-          if (colon) {
-            m_scroll_row = _wtoi(colon + 1);
-            if (wcschr(colon + 1, L'f') != NULL)
+          const wchar_t* sep = wcschr(p, 0x200C);
+          std::wstring header = sep ? std::wstring(p, sep) : std::wstring(p);
+          m_total_rows = _wtoi(header.c_str());
+          size_t colon = header.find(L':');
+          if (colon != std::wstring::npos) {
+            m_scroll_row = _wtoi(header.c_str() + colon + 1);
+            if (header.find(L'f', colon + 1) != std::wstring::npos)
               m_free_width = true;
           } else {
             m_scroll_row = m_ctx.cinfo.currentPage * max(1, m_page_size);
           }
+          if (sep && *(sep + 1) != L'\0')
+            m_widest_text = sep + 1;
         }
         cmt.str.clear();
       }
@@ -139,6 +144,9 @@ void WeaselPanel::_ParseExpandedMeta() {
   }
   m_has_scrollbar = (m_expanded_rows && m_total_rows > m_page_size);
   if (!m_has_scrollbar) {
+    m_widest_text.clear();
+    m_prev_widest_text.clear();
+    m_mode_width = 0;
     m_wheel_accum = 0;
     m_scroll_row = 0;
     m_scroll_hover = false;
@@ -149,6 +157,9 @@ void WeaselPanel::_ParseExpandedMeta() {
       if (GetCapture() == m_hWnd)
         ReleaseCapture();
     }
+  } else if (m_widest_text != m_prev_widest_text) {
+    m_prev_widest_text = m_widest_text;
+    m_mode_width = 0;
   }
 }
 
@@ -223,10 +234,11 @@ void WeaselPanel::_CreateLayout() {
         m_expandedStyle = m_style;
         m_expandedStyle.candidate_spacing =
             min(m_style.candidate_spacing, m_style.spacing);
+        int baseMinW = m_free_width ? 0 : m_compact_width;
         layout = new VerticalLayout(m_expandedStyle, m_ctx, m_status, pDWR,
                                     m_has_scrollbar ? DPI_SCALE(12) : 0,
                                     m_has_scrollbar ? m_page_size : 0,
-                                    m_free_width ? 0 : m_compact_width);
+                                    max(baseMinW, m_mode_width), m_widest_text);
       } else {
         layout = new VerticalLayout(m_style, m_ctx, m_status, pDWR);
       }
@@ -279,6 +291,10 @@ void WeaselPanel::Refresh() {
     ReleaseDC(dc);
     if (!m_expanded_rows && m_candidateCount > 0) {
       m_compact_width = m_layout->GetContentRect().Width();
+    } else if (m_expanded_rows && m_has_scrollbar && !m_widest_text.empty()) {
+      int curW = m_layout->GetContentRect().Width();
+      if (curW > m_mode_width)
+        m_mode_width = curW;
     }
     _ResizeWindow();
     _RepositionWindow();
@@ -1303,7 +1319,10 @@ LRESULT WeaselPanel::OnDestroy(UINT uMsg,
   m_scroll_hover = false;
   m_wheel_accum = 0;
   m_compact_width = 0;
+  m_mode_width = 0;
   m_free_width = false;
+  m_widest_text.clear();
+  m_prev_widest_text.clear();
   m_scroll_row = 0;
   m_sticky = false;
   delete m_layout;

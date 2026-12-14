@@ -11,16 +11,19 @@ class VerticalLayout : public StandardLayout {
                  PDWR pDWR,
                  int extraRight = 0,
                  int minRows = 0,
-                 int minWidth = 0)
+                 int minWidth = 0,
+                 const std::wstring& minWidthText = L"")
       : StandardLayout(style, context, status, pDWR),
         _extraRight(extraRight),
         _minRows(minRows),
-        _minWidth(minWidth) {}
+        _minWidth(minWidth),
+        _minWidthText(minWidthText) {}
   virtual void DoLayout(CDCHandle dc, PDWR pDWR = NULL);
 
  private:
   int _extraRight;
   int _minRows;
   int _minWidth;
+  std::wstring _minWidthText;
 };
 };  // namespace weasel

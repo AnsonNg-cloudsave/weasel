@@ -162,6 +162,21 @@ void weasel::VerticalLayout::DoLayout(CDCHandle dc, PDWR pDWR) {
     width = max(width, w);
     height += max_height_curren_candidate;
   }
+  if (!_minWidthText.empty() && textFontValid) {
+    CSize refSz = {0, 0};
+    GetTextSizeDW(_minWidthText, _minWidthText.length(), pDWR->pTextFormat,
+                  pDWR, &refSz);
+    int labelW = 0;
+    if (candidates_count > 0) {
+      std::wstring lbl =
+          GetLabelText(labels, 0, _style.label_text_format.c_str());
+      CSize lsz = {0, 0};
+      GetTextSizeDW(lbl, lbl.length(), pDWR->pLabelTextFormat, pDWR, &lsz);
+      labelW = (lsz.cx + space) * labelFontValid;
+    }
+    max_candidate_width =
+        max(max_candidate_width, base_offset + labelW + refSz.cx);
+  }
   /* comments are left-aligned to the right of the longest candidate who has a
    * comment */
   int max_content_width =
